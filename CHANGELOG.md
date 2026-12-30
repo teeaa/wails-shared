@@ -9,4 +9,10 @@ Every change to this library, newest first. Versions follow [Semantic Versioning
 - `taskfiles/app.yml`: the commands of a Wails 3 app, which an app includes by URL: `dev`, `build`, `build:mac`, `build:win`, `package`, `run`, `shot`, `tidy`, `vet`, `lint`, `test`, `check`, `release`, `release:mac` and `release:win`.
 - `taskfiles/go.yml`: `tidy`, `vet`, `lint`, `test` and `check` for any Go repository.
 - GitHub workflows that an app can call: `lint.yml`, `test.yml` and `release-win.yml`.
+- Go package `files`: `Write` replaces a file only once writing has succeeded, `SaveJSON` does that for JSON, and `LoadJSON` moves a damaged file aside and reports it as a `DamagedError`.
+- Go package `dialogs`: `OpenFile` and `SaveFile` ask for a file, and return an empty path instead of an error if the user cancels. This needs Wails v3.2.0 or newer.
+- Go package `menus`: turns a list of items with their actions into a FluidUI context menu or dropdown menu.
+- Go package `draw`: `Shorten` cuts text to what fits, and `Scrollbar` does the sums of a scrollbar that an app draws itself.
+- Go package `uitest`: lays out a FluidUI window in a test, clicks in it and waits for something, without a screen.
 - README.md with how to use all of this, and CLAUDE.md with the rules for changing it.
+- GO-COMPARISON.md with the Go code that BullSQL and Kermitt have in common, and what to change when they start using these packages.

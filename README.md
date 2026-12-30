@@ -6,9 +6,9 @@ What my Wails v3 apps have in common, so that each app only sets its name and wh
 |---|---|---|
 | Commands for building, testing and releasing | `taskfiles/` | Includes them by URL |
 | GitHub workflows | `.github/workflows/` | Calls them with `uses:` |
-| Go packages | None yet | `go get github.com/teeaa/wails-shared@v0.1.0` |
+| Go packages | `files/`, `dialogs/`, `menus/`, `draw/`, `uitest/` | `go get github.com/teeaa/wails-shared@v0.1.0` |
 
-Every use names a version, so an app changes only when you upgrade it. The versions are in [CHANGELOG.md](CHANGELOG.md).
+Every use names a version, so an app changes only when you upgrade it. The versions are in [CHANGELOG.md](CHANGELOG.md). How the Go packages came from the apps, and what to change when an app starts using them, is in [GO-COMPARISON.md](GO-COMPARISON.md).
 
 ## Set up an app
 
@@ -44,6 +44,10 @@ The tasks are for apps with a native interface, [FluidUI](https://wails.io/exper
 4. Delete `build/Taskfile.yml` and the `Taskfile.yml` in `build/darwin`, `build/linux` and `build/windows`. Keep everything else in `build`.
 5. Make sure that `.gitignore` has `.task` and `bin`.
 6. Copy [.golangci.yml](.golangci.yml) into the app. golangci-lint can't read its settings from a URL.
+
+The shared file includes others from this repository. They always come from the same version, and their tasks run in the app's folder.
+
+A tag could in theory be moved. To rule that out, use the hash of a commit in the URL instead of `v0.1.0`, which holds for the included files too. Task's own `checksum:` covers only `app.yml`, not the files that it includes.
 
 From then on, use `task` instead of `wails3 build`, `wails3 package` and `wails3 task`. The version of Task inside `wails3` can't include files by URL. `wails3 dev` still works.
 
@@ -170,6 +174,94 @@ jobs:
 | `lint.yml` | | |
 | `test.yml` | `command`: what runs the tests | `task test -- -race` |
 | `release-win.yml` | `tag`: the tag to release | Required |
+
+## Go packages
+
+`menus` and `uitest` need FluidUI, which is still experimental in Wails 3.2, so a new version of Wails may need a new version of these.
+
+### `files`
+
+Saves and loads files without losing what was there before.
+
+```go
+settings := Settings{Theme: "system"} // the defaults, for what the file does not have
+err := files.LoadJSON(path, &settings)
+if damage, ok := errors.AsType[*files.DamagedError](err); ok {
+	// The file was moved to damage.MovedTo, and settings still has the defaults. Tell the user and go on.
+} else if err != nil {
+	return err // do not save now: the file may be fine
+}
+
+err = files.SaveJSON(path, settings)
+```
+
+- `SaveJSON` makes the file readable only by this user.
+- `Write` is for any other file, such as an export. It gets a function that writes the content, and keeps the old file if that fails.
+- Neither makes the folder. Use `os.MkdirAll` when the app starts.
+
+### `dialogs`
+
+Asks for a file. The path is empty if the user cancels, which is not an error on any system.
+
+```go
+path, err := dialogs.SaveFile(application.SaveFileDialogOptions{Filename: "export.csv", CanCreateDirectories: true})
+if err != nil || path == "" {
+	return err
+}
+```
+
+`dialogs.OpenFile` works the same way. Set `Window` in the options to attach the dialog to a window.
+
+### `menus`
+
+Turns a list of items with their actions into a FluidUI menu.
+
+```go
+items := []menus.Item{
+	{Label: "Edit", Kind: fluidui.MenuLabel}, // a heading
+	{Label: "Copy", Icon: lucide.Copy, Shortcut: "⌘C", Do: copyRow},
+	{Label: "Wrap lines", Kind: fluidui.MenuCheckbox, Checked: wrap, Do: toggleWrap},
+	{}, // a line
+	{Label: "Delete", Danger: true, Disabled: locked, Do: deleteRow},
+}
+button := menus.Dropdown("Actions", fluidui.DropdownMenuProps{Variant: fluidui.Outline}, items)
+table = menus.Context(table, func(x, y float64) []menus.Item { return items }).Fill() // right mouse button
+```
+
+- `Context` asks for its items each time the menu opens, with the place in the window. Size what it returns like the content.
+- `Children` makes a submenu.
+- The menu has closed and given the focus back when an action runs, so the action can open a dialog. A checkbox leaves the menu open.
+- `Options` is for a menu that you build yourself. Give its function to `OnAction` only: FluidUI reports a checkbox to `OnChange` too, and the action would run twice.
+
+### `draw`
+
+For elements that an app draws itself.
+
+- `Shorten` cuts text to what fits, with "…" after it. It asks you what fits, usually with `Renderer.Measure`.
+- `Scrollbar` does the sums of one scrollbar: where its handle is, and where dragging it scrolls to. The app draws the handle.
+
+```go
+var bar draw.Scrollbar
+bar.Resize(contentHeight, viewHeight)
+bar.ScrollTo(bar.Offset + event.DeltaY)
+start, length := bar.Handle() // the length is 0 if everything fits
+```
+
+### `uitest`
+
+Runs a FluidUI window in a test, without a screen.
+
+```go
+ui := fluidui.NewUI()
+w := uitest.New(t, ui, 1280, 800) // one for each UI
+if err := ui.AddTree(content); err != nil {
+	t.Fatal(err)
+}
+w.Click("save")
+w.WaitFor("the file to be saved", func() bool { return saved })
+```
+
+`Frame` runs what was posted and lays out the window once, for a test that changes something itself. The size of text is a guess, so don't test exact widths.
 
 ## Instructions for coding agents
 
