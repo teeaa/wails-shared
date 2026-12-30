@@ -1,0 +1,204 @@
+# wails-shared
+
+What my Wails v3 apps have in common, so that each app only sets its name and what is really its own.
+
+| Part | Where | How an app uses it |
+|---|---|---|
+| Commands for building, testing and releasing | `taskfiles/` | Includes them by URL |
+| GitHub workflows | `.github/workflows/` | Calls them with `uses:` |
+| Go packages | None yet | `go get github.com/teeaa/wails-shared@v0.1.0` |
+
+Every use names a version, so an app changes only when you upgrade it. The versions are in [CHANGELOG.md](CHANGELOG.md).
+
+## Set up an app
+
+You need [Task](https://taskfile.dev) 3.53.1 or newer, Go 1.27 or newer, and the `wails3` command. The app needs the `build` folder that `wails3 init` creates.
+
+The tasks are for apps with a native interface, [FluidUI](https://wails.io/experimental/fluidui/). They do not build a web frontend.
+
+1. Replace the app's `Taskfile.yml` with this, and set the name. The app's own tasks go under `tasks:` in the same file.
+
+   ```yaml
+   version: '3'
+
+   vars:
+     APP_NAME: myapp
+
+   includes:
+     shared:
+       taskfile: '{{.WAILS_SHARED | default "https://raw.githubusercontent.com/teeaa/wails-shared/v0.1.0"}}/taskfiles/app.yml'
+       dir: .
+       flatten: true
+   ```
+
+2. Add `.taskrc.yml`. Without it, Task asks whether to trust the file, which fails in CI, and downloads it again on every run.
+
+   ```yaml
+   remote:
+     trusted-hosts: [raw.githubusercontent.com]
+     # A version never changes, so its files can stay cached.
+     cache-expiry: 8760h
+   ```
+
+3. In `build/config.yml`, change the commands under `dev_mode` that build and run the app: `wails3 build DEV=true` becomes `task build DEV=true`, and `wails3 task run` becomes `task run`.
+4. Delete `build/Taskfile.yml` and the `Taskfile.yml` in `build/darwin`, `build/linux` and `build/windows`. Keep everything else in `build`.
+5. Make sure that `.gitignore` has `.task` and `bin`.
+6. Copy [.golangci.yml](.golangci.yml) into the app. golangci-lint can't read its settings from a URL.
+
+From then on, use `task` instead of `wails3 build`, `wails3 package` and `wails3 task`. The version of Task inside `wails3` can't include files by URL. `wails3 dev` still works.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `task dev` | Runs the app and rebuilds it on changes |
+| `task build` | Builds the app for this system into `bin/` |
+| `task build:mac` | Builds the macOS app. Needs a Mac |
+| `task build:win` | Builds the Windows app (x64), on any system. Uses no cgo |
+| `task package` | Packages the app for this system, such as `bin/myapp.app` |
+| `task run` | Runs the app that was built last |
+| `task shot` | Draws the first window to `bin/shot.png` without opening it. Only for apps that open a FluidUI window at the start |
+| `task tidy` | Updates `go.mod` and `go.sum` |
+| `task vet` | go vet |
+| `task lint` | golangci-lint |
+| `task test` | go test |
+| `task check` | `tidy`, `vet`, `lint` and `test`. Stops at the first that fails |
+| `task release VERSION=v0.3.0` | `check`, then builds both apps and **publishes them** |
+| `task release:mac VERSION=v0.3.0` | Builds the macOS app and **publishes it** |
+| `task release:win VERSION=v0.3.0` | Builds the Windows app and **publishes it** |
+
+Arguments for `vet`, `lint`, `test` and `shot` go after `--`, such as `task test -- -run TestSplit`. `task --list-all` also shows the tasks for signing, installers and Linux packages.
+
+### Variables
+
+Set `APP_NAME` and `EXTRA_TAGS` under `vars:` in the app's `Taskfile.yml`. The others are for a single run, such as `task build GOOS=windows`.
+
+| Variable | Default | What it is |
+|---|---|---|
+| `APP_NAME` | | Required. The name of the program and of the released files |
+| `GOOS`, `ARCH` | This computer; for Windows `amd64` | Target of `build` and `package` |
+| `VERSION` | | Goes into `main.version`, so the app needs `var version = "dev"` in its `main` package |
+| `EXTRA_TAGS` | | More Go build tags, separated by commas |
+| `DEV` | | `true` builds without optimising, for debugging |
+
+### Replace a task
+
+An app that needs something different excludes the shared task and defines its own with the same name. Every other shared task then uses the app's version: here `build`, `package`, `release` and `release:win`.
+
+```yaml
+includes:
+  shared:
+    # taskfile, dir and flatten as above
+    excludes: ['build:win']
+
+tasks:
+  build:win:
+    desc: Builds the Windows app. Needs Windows, because it uses cgo
+    preconditions:
+      - sh: '{{eq OS "windows"}}'
+        msg: "The Windows app can only be built on Windows."
+    cmds:
+      - go build -tags production -o "bin/{{.APP_NAME}}.exe" # with the flags the app needs
+```
+
+An own `build:win` must write `bin/{{.APP_NAME}}.exe`, and an own `build:mac` `bin/{{.APP_NAME}}`. Both should use `VERSION` when it is set.
+
+## Release an app
+
+1. Push a tag, such as `v0.3.0`.
+2. Check out that tag or its commit, with no uncommitted changes, and run `task release VERSION=v0.3.0` on a Mac. It stops if `task tidy` changes anything, so run `task check` before you tag.
+
+This needs the GitHub command line tool, signed in: `brew install gh`, then `gh auth login`.
+
+- The apps are built from a fresh clone of the tag, so nothing from your folder gets in.
+- Nothing is sent to GitHub until every build has succeeded.
+- The release gets `myapp-darwin-arm64.zip`, `myapp.exe` and a `.sha256` file for each. It is created if it does not exist yet. A version with a hyphen, such as `v0.3.0-test1`, becomes a pre-release.
+- Published files are never replaced, because their hashes would no longer match. If one is wrong, make a new version.
+
+If the Windows app can only be built on Windows, use `task release:mac` on a Mac and the workflow `release-win.yml` for Windows.
+
+## GitHub workflows
+
+Each app keeps small workflow files that decide when to run and call the shared ones.
+
+`.github/workflows/test.yml`:
+
+```yaml
+name: Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    uses: teeaa/wails-shared/.github/workflows/lint.yml@v0.1.0
+  tests:
+    name: Tests
+    uses: teeaa/wails-shared/.github/workflows/test.yml@v0.1.0
+```
+
+The checks are then called `Lint / golangci-lint` and `Tests / go test`. If a branch ruleset requires them, use these names.
+
+`.github/workflows/release.yml`, only for an app that needs Windows to build its Windows app:
+
+```yaml
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  windows:
+    name: Release
+    permissions:
+      contents: write
+    uses: teeaa/wails-shared/.github/workflows/release-win.yml@v0.1.0
+    with:
+      tag: ${{ github.ref_name }}
+```
+
+| Workflow | Input | Default |
+|---|---|---|
+| `lint.yml` | | |
+| `test.yml` | `command`: what runs the tests | `task test -- -race` |
+| `release-win.yml` | `tag`: the tag to release | Required |
+
+## Instructions for coding agents
+
+`CLAUDE.md` can import only local files, so an app links to this page instead. An agent reads a linked page only when it decides to, so the rules that always apply are in the block itself. Copy it into the app's `CLAUDE.md`:
+
+```markdown
+## Shared code
+
+Building, testing, releasing and the GitHub workflows come from wails-shared. Before you change any of them, or add something another Wails app could use, read https://raw.githubusercontent.com/teeaa/wails-shared/v0.1.0/README.md
+
+- Run everything through `task`; `task --list` shows the commands. Do not use `wails3 build`, `wails3 package` or `wails3 task`.
+- `Taskfile.yml` has only what this app needs for itself. Do not copy shared tasks into it.
+- Never run `task release`, `task release:mac` or `task release:win`. They publish the app.
+- Do not change the version of wails-shared unless asked.
+```
+
+## Upgrade an app
+
+1. Read what changed in [CHANGELOG.md](CHANGELOG.md), above all under Breaking.
+2. Replace the old version everywhere in the app: `Taskfile.yml`, `.github/workflows/`, `CLAUDE.md`, and `go.mod` with `go get`.
+3. Run `task check` and `task build`.
+
+## Try a change before releasing it
+
+Point an app to your local copy of this repository. Every task then uses the local files:
+
+```bash
+cd ~/code/myapp
+WAILS_SHARED=~/code/wails-shared task build
+```
+
+For a Go package, use `go work init . ~/code/wails-shared` in the app, and do not commit the `go.work` files.

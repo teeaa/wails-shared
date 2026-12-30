@@ -1,0 +1,51 @@
+name: Release for Windows
+
+# Builds the Windows app on Windows and publishes it. For apps that can't be built for Windows elsewhere.
+# The job that calls this needs `permissions: contents: write`.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag to release, such as v0.3.0
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Task
+        uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ github.token }}
+
+      # The version the app uses, so the two never differ.
+      - name: Install Wails v3 CLI
+        run: |
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build and publish the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: task release:win VERSION="$TAG"

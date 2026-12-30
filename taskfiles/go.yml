@@ -1,0 +1,36 @@
+version: '3'
+
+# For any Go repository. This repository includes it directly, and app.yml includes it for the apps.
+
+vars:
+  # Run from source, so every machine and CI lint with the same version.
+  GOLANGCI_VERSION: v2.16.0
+
+tasks:
+  tidy:
+    summary: Updates go.mod and go.sum to what the code imports
+    cmds:
+      - go mod tidy
+
+  vet:
+    summary: Looks for likely mistakes with go vet. Takes go vet arguments, such as `-- -tags production`
+    cmds:
+      - go vet {{.CLI_ARGS}} ./...
+
+  lint:
+    summary: Lints the code. Takes golangci-lint arguments, such as `-- ./internal/store`
+    cmds:
+      - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_VERSION}} run {{.CLI_ARGS}}
+
+  test:
+    summary: Runs the tests. Takes go test arguments, such as `-- -run TestSplit`
+    cmds:
+      - go test ./... {{.CLI_ARGS}}
+
+  check:
+    summary: Runs tidy, vet, lint and test, and stops at the first that fails
+    cmds:
+      - task: tidy
+      - task: vet
+      - task: lint
+      - task: test

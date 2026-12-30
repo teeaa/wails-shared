@@ -1,0 +1,192 @@
+version: '3'
+
+# The commands of a Wails 3 app. README.md explains how an app includes this file and replaces single tasks.
+#
+# Keep these includes in the short form. With `flatten` or `dir`, their tasks would run in this folder
+# instead of the app's when WAILS_SHARED points to a local checkout.
+includes:
+  go: ./go.yml
+  common: ./common.yml
+  darwin: ./darwin.yml
+  linux: ./linux.yml
+  windows: ./windows.yml
+
+vars:
+  BIN_DIR: bin
+  # Target system of build, package and run. `task build GOOS=windows` overrides it.
+  GOOS: '{{.GOOS | default OS}}'
+  RELEASE_CLONE: '{{.BIN_DIR}}/release/clone'
+  RELEASE_FILES: '{{.BIN_DIR}}/release/files'
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  dev:
+    desc: Runs the app in development mode
+    cmds:
+      - wails3 dev -config ./build/config.yml
+
+  build:
+    desc: Builds the app for this system
+    cmds:
+      - task: '{{if eq .GOOS "darwin"}}build:mac{{else if eq .GOOS "windows"}}build:win{{else}}{{.GOOS}}:build{{end}}'
+
+  build:mac:
+    desc: Builds the macOS app. Needs a Mac
+    preconditions:
+      - sh: '{{eq OS "darwin"}}'
+        msg: "The macOS app can only be built on a Mac."
+    cmds:
+      - task: darwin:build
+
+  build:win:
+    desc: Builds the Windows app (x64), on any system. Uses no cgo
+    cmds:
+      - task: windows:build
+
+  package:
+    desc: Packages the app for this system
+    cmds:
+      - task: '{{.GOOS}}:package'
+
+  run:
+    desc: Runs the app that was built last
+    cmds:
+      - task: '{{.GOOS}}:run'
+
+  shot:
+    desc: Draws the first window to bin/shot.png without opening it. Takes `-- --dark --width 800`
+    env:
+      WAILS_EXP_FLUIDUI: "1"
+    cmds:
+      - wails3 shot --out {{.BIN_DIR}}/shot.png {{.CLI_ARGS}}
+
+  tidy:
+    desc: Updates go.mod and go.sum to what the code imports
+    cmds:
+      - task: go:tidy
+
+  vet:
+    desc: Looks for likely mistakes with go vet. Takes go vet arguments, such as `-- -tags production`
+    cmds:
+      - task: go:vet
+
+  lint:
+    desc: Lints the code. Takes golangci-lint arguments, such as `-- ./internal/store`
+    cmds:
+      - task: go:lint
+
+  test:
+    desc: Runs the tests. Takes go test arguments, such as `-- -run TestSplit`
+    cmds:
+      - task: go:test
+
+  check:
+    desc: Runs tidy, vet, lint and test, and stops at the first that fails
+    cmds:
+      - task: tidy
+      - task: vet
+      - task: lint
+      - task: test
+
+  # The release tasks build everything before they upload anything, so a failed build never reaches GitHub.
+  release:
+    desc: Checks the code, then builds the macOS and Windows apps of a pushed tag and publishes them. Takes VERSION=v0.3.0
+    requires:
+      vars: [VERSION]
+    preconditions:
+      - sh: test "$(git rev-parse HEAD)" = "$(git rev-parse --verify --quiet "{{.VERSION}}^{commit}")"
+        msg: "Check out {{.VERSION}} first, so that the code that is tested is the code that is released."
+      - sh: test -z "$(git status --porcelain)"
+        msg: "Commit or stash your changes first, so that the code that is tested is the code that is released."
+      - sh: gh auth status
+        msg: "Install the GitHub command line tool and sign in first: brew install gh, then gh auth login"
+    cmds:
+      - task: check
+      - cmd: test -z "$(git status --porcelain)" || { echo "task tidy changed go.mod or go.sum. Commit that and release it as a new version."; exit 1; }
+        silent: true
+      - defer: rm -rf "{{.RELEASE_CLONE}}"
+      - task: release:clone
+      - task: release:build:win
+      - task: release:build:mac
+      - task: release:upload
+
+  release:mac:
+    desc: Builds the macOS app of a pushed tag and publishes it. Takes VERSION=v0.3.0
+    requires:
+      vars: [VERSION]
+    preconditions:
+      - sh: gh auth status
+        msg: "Install the GitHub command line tool and sign in first: brew install gh, then gh auth login"
+    cmds:
+      - defer: rm -rf "{{.RELEASE_CLONE}}"
+      - task: release:clone
+      - task: release:build:mac
+      - task: release:upload
+
+  release:win:
+    desc: Builds the Windows app of a pushed tag and publishes it. Takes VERSION=v0.3.0
+    requires:
+      vars: [VERSION]
+    preconditions:
+      - sh: gh auth status
+        msg: "Install the GitHub command line tool and sign in first: brew install gh, then gh auth login"
+    cmds:
+      - defer: rm -rf "{{.RELEASE_CLONE}}"
+      - task: release:clone
+      - task: release:build:win
+      - task: release:upload
+
+  # A clone of the tag, because setting the version changes tracked files and local edits must not get in.
+  release:clone:
+    internal: true
+    cmds:
+      - rm -rf "{{.RELEASE_CLONE}}" "{{.RELEASE_FILES}}"
+      - mkdir -p "{{.RELEASE_FILES}}"
+      - git clone --quiet --depth 1 --branch "{{.VERSION}}" "$(git remote get-url origin)" "{{.RELEASE_CLONE}}"
+      # Finder and Windows Explorer show this version. It allows only numbers, so v1.2.0-beta becomes 1.2.0.
+      - |
+        set -e
+        cd "{{.RELEASE_CLONE}}"
+        number="{{trimPrefix "v" .VERSION}}"
+        sed -i.bak "s/^  version: .*/  version: \"${number%%-*}\"/" build/config.yml
+        task common:update:build-assets
+
+  # These run the clone's own Taskfile, so an app's own build:mac or build:win is used here too.
+  release:build:mac:
+    internal: true
+    cmds:
+      - cd "{{.RELEASE_CLONE}}" && task darwin:package ARCH=arm64 VERSION="{{.VERSION}}"
+      - ditto -c -k --keepParent "{{.RELEASE_CLONE}}/{{.BIN_DIR}}/{{.APP_NAME}}.app" "{{.RELEASE_FILES}}/{{.APP_NAME}}-darwin-arm64.zip"
+      - task: release:hash
+        vars:
+          FILE: '{{.APP_NAME}}-darwin-arm64.zip'
+
+  release:build:win:
+    internal: true
+    cmds:
+      - cd "{{.RELEASE_CLONE}}" && task build:win ARCH=amd64 VERSION="{{.VERSION}}"
+      - mv "{{.RELEASE_CLONE}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" "{{.RELEASE_FILES}}/{{.APP_NAME}}.exe"
+      - task: release:hash
+        vars:
+          FILE: '{{.APP_NAME}}.exe'
+
+  release:hash:
+    internal: true
+    cmds:
+      # Inside the folder, so that the hash file names the app without a path.
+      - cd "{{.RELEASE_FILES}}" && {{if eq OS "darwin"}}shasum -a 256{{else}}sha256sum{{end}} "{{.FILE}}" > "{{.FILE}}.sha256"
+
+  release:upload:
+    internal: true
+    cmds:
+      # No --clobber: replacing a published file would break the hash people already have.
+      - |
+        set -e
+        if gh release view "{{.VERSION}}" > /dev/null 2>&1; then
+          gh release upload "{{.VERSION}}" "{{.RELEASE_FILES}}"/*
+        else
+          gh release create "{{.VERSION}}" "{{.RELEASE_FILES}}"/* --verify-tag --title "{{.VERSION}}" --notes ""{{if contains "-" .VERSION}} --prerelease{{end}}
+        fi
