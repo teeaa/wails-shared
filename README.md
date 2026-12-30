@@ -6,7 +6,7 @@ What my Wails v3 apps have in common, so that each app only sets its name and wh
 |---|---|---|
 | Commands for building, testing and releasing | `taskfiles/` | Includes them by URL |
 | GitHub workflows | `.github/workflows/` | Calls them with `uses:` |
-| Go packages | `files/`, `dialogs/`, `menus/`, `draw/`, `uitest/` | `go get github.com/teeaa/wails-shared@v0.1.0` |
+| Go packages | `files/`, `dialogs/`, `menus/`, `about/`, `draw/`, `uitest/` | `go get github.com/teeaa/wails-shared@v0.1.0` |
 
 Every use names a version, so an app changes only when you upgrade it. The versions are in [CHANGELOG.md](CHANGELOG.md). How the Go packages came from the apps, and what to change when an app starts using them, is in [GO-COMPARISON.md](GO-COMPARISON.md).
 
@@ -177,7 +177,7 @@ jobs:
 
 ## Go packages
 
-`menus` and `uitest` need FluidUI, which is still experimental in Wails 3.2, so a new version of Wails may need a new version of these.
+`menus`, `about` and `uitest` need FluidUI, which is still experimental in Wails 3.2, so a new version of Wails may need a new version of these.
 
 ### `files`
 
@@ -228,10 +228,33 @@ button := menus.Dropdown("Actions", fluidui.DropdownMenuProps{Variant: fluidui.O
 table = menus.Context(table, func(x, y float64) []menus.Item { return items }).Fill() // right mouse button
 ```
 
-- `Context` asks for its items each time the menu opens, with the place in the window. Size what it returns like the content.
+- `Context` asks for its items each time the menu opens, with the place in the window. Size what it returns like the content. If it should take the space that is left beside something else, give it `.Grow(1).Basis(fluidui.Px(0))`, or it squeezes the rest.
 - `Children` makes a submenu.
 - The menu has closed and given the focus back when an action runs, so the action can open a dialog. A checkbox leaves the menu open.
 - `Options` is for a menu that you build yourself. Give its function to `OnAction` only: FluidUI reports a checkbox to `OnChange` too, and the action would run twice.
+
+### `about`
+
+An About dialog, with the app's icon, texts and a link. It has no title, and an `X` in the corner closes it.
+
+```go
+content := fluidui.FlexColumn(page, about.Dialog(about.Info{
+	Icon:        iconFile, // build/appicon.png, embedded
+	Name:        "My app",
+	Description: "What it is, in a few words",
+	Version:     version,
+	LinkText:    "My app on GitHub",
+	URL:         "https://github.com/me/myapp",
+	OnError:     showError, // if the browser can't be opened
+}).ID("about"))
+
+// In the menu item, through ui.Post:
+err := ui.OpenOverlay("about")
+ui.Blur() // otherwise a control looks chosen
+```
+
+- The icon is a square PNG of any size. It is scaled down here, because FluidUI gives a large picture jagged edges.
+- `Dialog` reads the icon each time you call it, which takes about 0.1 seconds for one of 2048 pixels. To keep that out of the start of the app, add the dialog when the menu item is chosen, and remove it in `OnOpenChange`.
 
 ### `draw`
 
@@ -293,4 +316,10 @@ cd ~/code/myapp
 WAILS_SHARED=~/code/wails-shared task build
 ```
 
-For a Go package, use `go work init . ~/code/wails-shared` in the app, and do not commit the `go.work` files.
+For a Go package, point the app's `go.mod` to it. A `go.work` file is not enough, because `wails3 shot` does not accept one, and `task build` can't find a package that has no release yet.
+
+```bash
+go mod edit -replace=github.com/teeaa/wails-shared=../wails-shared
+```
+
+Take that out again before you commit, with `go mod edit -dropreplace=github.com/teeaa/wails-shared`.

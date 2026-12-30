@@ -12,7 +12,8 @@ Every change to this library, newest first. Versions follow [Semantic Versioning
 - Go package `files`: `Write` replaces a file only once writing has succeeded, `SaveJSON` does that for JSON, and `LoadJSON` moves a damaged file aside and reports it as a `DamagedError`.
 - Go package `dialogs`: `OpenFile` and `SaveFile` ask for a file, and return an empty path instead of an error if the user cancels. This needs Wails v3.2.0 or newer.
 - Go package `menus`: turns a list of items with their actions into a FluidUI context menu or dropdown menu.
+- Go package `about`: a dialog with the app's icon, name, description, version and a link.
 - Go package `draw`: `Shorten` cuts text to what fits, and `Scrollbar` does the sums of a scrollbar that an app draws itself.
 - Go package `uitest`: lays out a FluidUI window in a test, clicks in it and waits for something, without a screen.
 - README.md with how to use all of this, and CLAUDE.md with the rules for changing it.
-- GO-COMPARISON.md with the Go code that BullSQL and Kermitt have in common, and what to change when they start using these packages.
+- GO-COMPARISON.md with the Go code that BullSQL and Kermitt have in common, what to change when they start using these packages, and what changed in Kermitt as an example.
