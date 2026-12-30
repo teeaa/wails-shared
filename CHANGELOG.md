@@ -16,4 +16,5 @@ Every change to this library, newest first. Versions follow [Semantic Versioning
 - Go package `draw`: `Shorten` cuts text to what fits, and `Scrollbar` does the sums of a scrollbar that an app draws itself.
 - Go package `uitest`: lays out a FluidUI window in a test, clicks in it and waits for something, without a screen.
 - README.md with how to use all of this, and CLAUDE.md with the rules for changing it.
+- README.md: the block for an app's `CLAUDE.md` now tells coding agents to ask before they replace shared code in the app or change wails-shared. Copy the new line into the `CLAUDE.md` of apps that already have the block.
 - GO-COMPARISON.md with the Go code that BullSQL and Kermitt have in common, what to change when they start using these packages, and what changed in Kermitt as an example.
