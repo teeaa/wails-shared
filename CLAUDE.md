@@ -54,6 +54,6 @@ Prefer adding something new next to the old one, and mark the old one as depreca
 ## Taskfiles
 
 - `taskfiles/app.yml` has the commands of an app. `common.yml`, `darwin.yml`, `linux.yml` and `windows.yml` come from the Wails 3.2 project template, without its Docker cross-compiling and web frontend.
-- Test a change both ways: with `WAILS_SHARED` set to a local path, and through a URL. The two resolve folders differently, which is why the includes in `app.yml` must keep their short form.
+- Test a change both ways: with `WAILS_SHARED` set to a local path, and through a URL. The two resolve folders differently, which is why the includes in `app.yml` must keep their short form: with `dir: .`, or any other key, a nested include runs in the app's folder when it comes from a URL, but in `taskfiles/` when it comes from a local path.
 - Call `:build:mac` and `:build:win` with the leading colon from the platform files, so that an app's own version is used.
 - The release tasks must build everything before the first `gh` command that changes something.
