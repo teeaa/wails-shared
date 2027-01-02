@@ -17,6 +17,9 @@ vars:
   GOOS: '{{.GOOS | default OS}}'
   RELEASE_CLONE: '{{.BIN_DIR}}/release/clone'
   RELEASE_FILES: '{{.BIN_DIR}}/release/files'
+  # The start of the certificate's name, which is the same for every developer, and the name of the stored notary login.
+  SIGN_IDENTITY: Developer ID Application
+  NOTARY_PROFILE: notary
 
 tasks:
   default:
@@ -93,16 +96,26 @@ tasks:
 
   # The release tasks build everything before they upload anything, so a failed build never reaches GitHub.
   release:
-    desc: Checks the code, then builds the macOS and Windows apps of a pushed tag and publishes them. Takes VERSION=v0.3.0
+    desc: Checks the code, then builds the macOS and Windows apps of the latest tag and publishes them. Takes VERSION=v0.3.0
     requires:
       vars: [VERSION]
     preconditions:
+      # By version number, because git does not store when a plain tag was added. The suffix puts v1.0.0-beta before v1.0.0.
+      - &latest-tag
+        sh: git fetch --tags --quiet origin && test "$(git -c versionsort.suffix=- tag --list 'v*' --sort=-version:refname | head -n 1)" = "{{.VERSION}}"
+        msg: "{{.VERSION}} is not the latest tag, or the tags could not be fetched. Push the new tag first, or use the latest version."
       - sh: test "$(git rev-parse HEAD)" = "$(git rev-parse --verify --quiet "{{.VERSION}}^{commit}")"
         msg: "Check out {{.VERSION}} first, so that the code that is tested is the code that is released."
       - sh: test -z "$(git status --porcelain)"
         msg: "Commit or stash your changes first, so that the code that is tested is the code that is released."
       - sh: gh auth status
         msg: "Install the GitHub command line tool and sign in first: brew install gh, then gh auth login"
+      - &signing-certificate
+        sh: security find-identity -v -p codesigning | grep -q "{{.SIGN_IDENTITY}}"
+        msg: "Releasing the macOS app needs a Mac with a valid {{.SIGN_IDENTITY}} certificate in its keychain."
+      - &notary-login
+        sh: xcrun notarytool history --keychain-profile "{{.NOTARY_PROFILE}}"
+        msg: "Apple's notary service can't be used. If its login is not stored yet, run: xcrun notarytool store-credentials {{.NOTARY_PROFILE}}"
     cmds:
       - task: check
       - cmd: test -z "$(git status --porcelain)" || { echo "task tidy changed go.mod or go.sum. Commit that and release it as a new version."; exit 1; }
@@ -114,12 +127,15 @@ tasks:
       - task: release:upload
 
   release:mac:
-    desc: Builds the macOS app of a pushed tag and publishes it. Takes VERSION=v0.3.0
+    desc: Builds, signs and notarizes the macOS app of the latest tag and publishes it. Takes VERSION=v0.3.0
     requires:
       vars: [VERSION]
     preconditions:
+      - *latest-tag
       - sh: gh auth status
         msg: "Install the GitHub command line tool and sign in first: brew install gh, then gh auth login"
+      - *signing-certificate
+      - *notary-login
     cmds:
       - defer: rm -rf "{{.RELEASE_CLONE}}"
       - task: release:clone
@@ -159,6 +175,13 @@ tasks:
     internal: true
     cmds:
       - cd "{{.RELEASE_CLONE}}" && task darwin:package ARCH=arm64 VERSION="{{.VERSION}}"
+      # Before zipping, because notarizing also attaches Apple's approval to the app.
+      - |
+        set -e
+        set -- --input "{{.RELEASE_CLONE}}/{{.BIN_DIR}}/{{.APP_NAME}}.app" --identity "{{.SIGN_IDENTITY}}"
+        entitlements="{{.RELEASE_CLONE}}/build/darwin/entitlements.plist"
+        if [ -f "$entitlements" ]; then set -- "$@" --entitlements "$entitlements"; fi
+        wails3 tool sign "$@" --keychain-profile "{{.NOTARY_PROFILE}}" --notarize
       - ditto -c -k --keepParent "{{.RELEASE_CLONE}}/{{.BIN_DIR}}/{{.APP_NAME}}.app" "{{.RELEASE_FILES}}/{{.APP_NAME}}-darwin-arm64.zip"
       - task: release:hash
         vars:

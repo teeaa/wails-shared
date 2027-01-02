@@ -4,6 +4,11 @@ Every change to this library, newest first. Versions follow [Semantic Versioning
 
 ## Unreleased
 
+### Breaking
+
+- `task release` and `task release:mac` sign the macOS app with a Developer ID certificate and have Apple notarize it, and stop if they can't. Before your next release, install the certificate and run `xcrun notarytool store-credentials notary` once, as README.md describes under "Sign the macOS app". If the app loads libraries that others signed, it also needs `build/darwin/entitlements.plist`. Afterwards, remove the instructions for opening an unsigned app from the app's README.
+- `task release` and `task release:mac` fetch the tags and stop if `VERSION` is not the latest one, so they can't add files to an older release any more. `task release:win` still can.
+
 ### Added
 
 - `taskfiles/app.yml`: the commands of a Wails 3 app, which an app includes by URL: `dev`, `build`, `build:mac`, `build:win`, `package`, `run`, `shot`, `tidy`, `vet`, `lint`, `test`, `check`, `release`, `release:mac` and `release:win`.

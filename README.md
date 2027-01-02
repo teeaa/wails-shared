@@ -67,8 +67,8 @@ From then on, use `task` instead of `wails3 build`, `wails3 package` and `wails3
 | `task lint` | golangci-lint |
 | `task test` | go test |
 | `task check` | `tidy`, `vet`, `lint` and `test`. Stops at the first that fails |
-| `task release VERSION=v0.3.0` | `check`, then builds both apps and **publishes them** |
-| `task release:mac VERSION=v0.3.0` | Builds the macOS app and **publishes it** |
+| `task release VERSION=v0.3.0` | `check`, then builds both apps of the latest tag and **publishes them**. Signs the macOS app |
+| `task release:mac VERSION=v0.3.0` | Builds and signs the macOS app of the latest tag and **publishes it** |
 | `task release:win VERSION=v0.3.0` | Builds the Windows app and **publishes it** |
 
 Arguments for `vet`, `lint`, `test` and `shot` go after `--`, such as `task test -- -run TestSplit`. `task --list-all` also shows the tasks for signing, installers and Linux packages.
@@ -112,14 +112,39 @@ An own `build:win` must write `bin/{{.APP_NAME}}.exe`, and an own `build:mac` `b
 1. Push a tag, such as `v0.3.0`.
 2. Check out that tag or its commit, with no uncommitted changes, and run `task release VERSION=v0.3.0` on a Mac. It stops if `task tidy` changes anything, so run `task check` before you tag.
 
-This needs the GitHub command line tool, signed in: `brew install gh`, then `gh auth login`.
+This needs the GitHub command line tool, signed in: `brew install gh`, then `gh auth login`. The macOS app also needs the setup under [Sign the macOS app](#sign-the-macos-app).
 
+- `release` and `release:mac` fetch the tags and stop if `VERSION` is not the latest one. The latest is the one with the highest version number, and `v0.3.0` is higher than `v0.3.0-test1`. `release:win` does not check this.
 - The apps are built from a fresh clone of the tag, so nothing from your folder gets in.
 - Nothing is sent to GitHub until every build has succeeded.
 - The release gets `myapp-darwin-arm64.zip`, `myapp.exe` and a `.sha256` file for each. It is created if it does not exist yet. A version with a hyphen, such as `v0.3.0-test1`, becomes a pre-release.
 - Published files are never replaced, because their hashes would no longer match. If one is wrong, make a new version.
 
 If the Windows app can only be built on Windows, use `task release:mac` on a Mac and the workflow `release-win.yml` for Windows.
+
+### Sign the macOS app
+
+`release` and `release:mac` sign the app and have Apple notarize it, so that macOS opens it without blocking it. They stop before building if something for that is missing. Set this up once on the Mac that releases:
+
+1. Join the Apple Developer Program and install a **Developer ID Application** certificate in the keychain. Have only one that is valid, or signing stops because it can't choose.
+2. Store a login for Apple's notary service under the name `notary`. It asks for your Apple ID, an [app-specific password](https://support.apple.com/102654) and your team ID:
+
+   ```bash
+   xcrun notarytool store-credentials notary
+   ```
+
+Notarized apps run with Apple's hardened runtime, which blocks some things, such as loading libraries that someone else signed. If the app needs one of them, allow it in `build/darwin/entitlements.plist`, which is used if it exists:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>
+```
 
 ## GitHub workflows
 
